@@ -479,14 +479,14 @@
     </svg>
 
     <br>
-    <button class="btn" id="toPage2">Next &hearts;</button>
+    <button class="btn" id="toPage2">Next</button>
     </section>
 
     <!-- Page 2: couple gif -->
     <section class="page" id="page2">
       <img class="gif-pic" src="https://raw.githubusercontent.com/jiten123321/song_/main/couple-cute.gif" alt="Cute couple">
       <br>
-      <button class="btn soon" id="toPage3">Next &hearts;</button>
+      <button class="btn soon" id="toPage3">Next</button>
     </section>
 
     <!-- Page 3: romantic gif -->
@@ -554,8 +554,17 @@
   document.getElementById('toPage2').onclick=()=>{ showPage('page2'); startMusic(); };
   document.getElementById('toPage3').onclick=()=>showPage('page3');
 
-  /* ===== slow, smooth ambient pad (generated, no external files) ===== */
-  let actx, master, playing=false, swellTimer=null;
+  /* ===== soft piano-style melody loop (generated, no external files) ===== */
+  let actx, master, playing=false, melodyTimer=null;
+
+  // A major progression: A — F#m — D — E
+  const BAR=3.6; // seconds per chord
+  const PROG=[
+    {bass:110.00, arp:[220.00,277.18,329.63,440.00]}, // A
+    {bass: 92.50, arp:[185.00,220.00,277.18,369.99]}, // F#m
+    {bass: 73.42, arp:[146.83,220.00,293.66,369.99]}, // D
+    {bass: 82.41, arp:[164.81,207.65,246.94,329.63]}  // E
+  ];
 
   function startMusic(){
     if(playing) return;
@@ -564,42 +573,26 @@
       master=actx.createGain();
       master.gain.value=0;
 
-      // soft lowpass to keep everything mellow
+      // gentle lowpass to keep everything mellow
       const soft=actx.createBiquadFilter();
-      soft.type='lowpass'; soft.frequency.value=1400; soft.Q.value=0.4;
+      soft.type='lowpass'; soft.frequency.value=2200; soft.Q.value=0.5;
       master.connect(soft);
       soft.connect(actx.destination);
 
-      // long delay for a spacious, smooth tail
+      // delay for a spacious, dreamy tail
       const delay=actx.createDelay();
-      delay.delayTime.value=0.55;
-      const fb=actx.createGain(); fb.gain.value=0.35;
-      const wet=actx.createGain(); wet.gain.value=0.4;
+      delay.delayTime.value=0.45;
+      const fb=actx.createGain(); fb.gain.value=0.32;
+      const wet=actx.createGain(); wet.gain.value=0.35;
       soft.connect(delay); delay.connect(fb); fb.connect(delay);
       delay.connect(wet); wet.connect(actx.destination);
 
-      // warm sustained pad: low root + soft chord, very slow breathing
-      const notes=[110,164.81,220,277.18,329.63]; // A, E, A, C#, E  (warm A major-ish)
-      notes.forEach((f,i)=>{
-        const o=actx.createOscillator();
-        o.type='sine'; o.frequency.value=f;
-        const g=actx.createGain(); g.gain.value=0.045 - i*0.004;
-        // very slow amplitude drift for a breathing feel
-        const lfo=actx.createOscillator(); lfo.frequency.value=0.03+i*0.012;
-        const lg=actx.createGain(); lg.gain.value=0.018;
-        lfo.connect(lg); lg.connect(g.gain);
-        // slight detune shimmer
-        o.detune.value=(i-2)*3;
-        o.connect(g); g.connect(master);
-        o.start(); lfo.start();
-      });
-
-      scheduleSwells(notes);
+      scheduleMelody();
     }
     if(actx.state==='suspended') actx.resume();
     master.gain.cancelScheduledValues(actx.currentTime);
     master.gain.setValueAtTime(master.gain.value, actx.currentTime);
-    master.gain.linearRampToValueAtTime(0.85, actx.currentTime+4);
+    master.gain.linearRampToValueAtTime(0.8, actx.currentTime+3);
     playing=true;
     document.getElementById('musicBtn').classList.remove('muted');
   }
@@ -613,27 +606,54 @@
     document.getElementById('musicBtn').classList.add('muted');
   }
 
-  // occasional soft, slow high note that fades in and out like a sigh
-  function swell(freq){
-    const t=actx.currentTime;
+  // soft plucked note, piano-ish: quick attack, long ring
+  function pluck(freq,t,vol){
+    const o=actx.createOscillator();
+    o.type='triangle'; o.frequency.value=freq;
+    const o2=actx.createOscillator();
+    o2.type='sine'; o2.frequency.value=freq*2; // faint octave shimmer
+    const g=actx.createGain();
+    g.gain.setValueAtTime(0,t);
+    g.gain.linearRampToValueAtTime(vol,t+0.025);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+2.4);
+    const g2=actx.createGain(); g2.gain.value=0.25;
+    o.connect(g); o2.connect(g2); g2.connect(g); g.connect(master);
+    o.start(t); o.stop(t+2.6);
+    o2.start(t); o2.stop(t+2.6);
+  }
+
+  // warm sustained bass under each chord
+  function bassNote(freq,t){
     const o=actx.createOscillator();
     o.type='sine'; o.frequency.value=freq;
     const g=actx.createGain();
     g.gain.setValueAtTime(0,t);
-    g.gain.linearRampToValueAtTime(0.06,t+3.5);   // slow rise
-    g.gain.linearRampToValueAtTime(0,t+8);        // slow fall
+    g.gain.linearRampToValueAtTime(0.09,t+0.4);
+    g.gain.setValueAtTime(0.09,t+BAR-0.8);
+    g.gain.linearRampToValueAtTime(0.0001,t+BAR);
     o.connect(g); g.connect(master);
-    o.start(t); o.stop(t+8.5);
+    o.start(t); o.stop(t+BAR+0.1);
   }
-  function scheduleSwells(notes){
+
+  function scheduleMelody(){
+    let bar=0;
+    let nextT=actx.currentTime+0.2;
     const step=()=>{
-      if(actx && playing){
-        const f=notes[2+Math.floor(Math.random()*3)]; // upper notes only
-        swell(f*(Math.random()<0.5?1:1.5));
+      if(playing){
+        if(nextT<actx.currentTime+0.05) nextT=actx.currentTime+0.1;
+        const c=PROG[bar%PROG.length];
+        bassNote(c.bass,nextT);
+        // rising-falling arpeggio: 1 2 3 4 3 2, eighths across the bar
+        const order=[0,1,2,3,2,1];
+        order.forEach((n,i)=>pluck(c.arp[n], nextT+i*(BAR/6), 0.11-(n*0.008)));
+        bar++;
+        nextT+=BAR;
+        melodyTimer=setTimeout(step, Math.max(100,(nextT-actx.currentTime-0.3)*1000));
+      }else{
+        melodyTimer=setTimeout(step,300); // idle: wait for play to resume
       }
-      swellTimer=setTimeout(step, 7000+Math.random()*6000); // sparse and slow
     };
-    swellTimer=setTimeout(step, 4000);
+    step();
   }
 
   const musicBtn=document.getElementById('musicBtn');
